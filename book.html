@@ -782,7 +782,7 @@ body {
           <form class="grid" id="pForm" novalidate>
             <div class="field full" data-f="name">
               <label for="fName">Full name</label>
-              <input id="fName" autocomplete="name" placeholder="As it should appear on the report">
+              <input id="fName" autocomplete="name" maxlength="80" placeholder="As it should appear on the report">
               <span class="err">Please enter the patient's full name.</span>
             </div>
             <div class="field" data-f="age">
@@ -806,7 +806,7 @@ body {
             </div>
             <div class="field" data-f="email">
               <label for="fEmail">Email <span class="opt">(optional)</span></label>
-              <input id="fEmail" type="email" autocomplete="email" placeholder="For the report copy">
+              <input id="fEmail" type="email" autocomplete="email" maxlength="254" placeholder="For the report copy">
               <span class="err">That email doesn't look right.</span>
             </div>
             <div class="field" data-f="height">
@@ -839,7 +839,7 @@ body {
           <div class="grid" id="addrBox">
             <div class="field full" data-f="addr">
               <label for="fAddr">Collection address</label>
-              <textarea id="fAddr" rows="2" autocomplete="street-address" placeholder="House / flat, street, area"></textarea>
+              <textarea id="fAddr" rows="2" autocomplete="street-address" maxlength="300" placeholder="House / flat, street, area"></textarea>
               <span class="err">Please add the address for collection.</span>
             </div>
             <div class="field" data-f="pin">
@@ -849,7 +849,7 @@ body {
             </div>
             <div class="field" data-f="landmark">
               <label for="fLand">Landmark <span class="opt">(optional)</span></label>
-              <input id="fLand" placeholder="Near…">
+              <input id="fLand" maxlength="120" placeholder="Near…">
             </div>
           </div>
           <p class="sec-l">Day</p>
@@ -876,7 +876,7 @@ body {
           <div class="tick" aria-hidden="true">
             <svg width="22" height="22" viewBox="0 0 22 22" fill="none"><path d="M5 11.5l4 4 8-9" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </div>
-          <h2 tabindex="-1" id="doneH"><span class="l1">Your test is booked —</span><span class="l2">see you soon.</span></h2>
+          <h2 tabindex="-1" id="doneH"><span class="l1">Your test is booked&nbsp;—</span><span class="l2">see you soon.</span></h2>
           <span class="id" id="doneId"></span>
           <p class="rv" id="doneTxt"></p>
           <p class="wa-note" id="waNote"></p>
@@ -897,7 +897,7 @@ body {
         <div class="total" id="totBox"><span id="totLbl">Total</span><div class="amt"><b id="tot">₹0</b><s id="was" hidden></s><em id="off" hidden></em></div></div>
         <button class="primary" type="button" id="next" disabled>Continue</button>
         <button class="back" type="button" id="prev" hidden>← Back</button>
-        <p class="hint" id="payHint">Pay at sample collection · Confirmation via WhatsApp</p>
+        <p class="hint" id="payHint">Pay at the lab or at collection · Confirmation via WhatsApp</p>
       </aside>
     </div>
   </section>
@@ -936,7 +936,7 @@ body {
     </form>
   </dialog>
 
-  <p class="foot">Bookings are confirmed straight away and a confirmation is emailed; payment is collected at the time of sample collection. This page also keeps a copy of your bookings in this browser, where an upcoming booking can be cancelled from My bookings. Please follow any preparation instructions given for your tests.</p>
+  <p class="foot">Bookings are confirmed as soon as our booking system saves them, and you get a booking ID. Nothing is charged online: you pay at the lab or at the time of sample collection. This page also keeps a copy of your bookings in this browser, where an upcoming booking can be cancelled from My bookings. Please follow any preparation instructions given for your tests.</p>
 </div>
 
 <script src="assets/data/tests.js"></script>
@@ -1414,31 +1414,30 @@ body {
     };
   }
 
-  // Without payment: save and email through the booking server. If the server is not running
-  // (for example when previewing with Live Server), keep the booking in this browser only.
+  // Without online payment: the booking server validates, prices and saves the booking (paid at the
+  // lab or at collection). A booking is shown as confirmed ONLY when the server says it saved it:
+  // if the server cannot be reached or answers with anything else, nothing is confirmed.
+  const NOT_BOOKED = 'Your booking was NOT made. Please try again in a minute, or WhatsApp or call us on +91 72497 03817 to book.';
   async function confirmWithoutPayment() {
     let res = null;
     try {
       res = await fetch('/api/bookings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(bookingBody()) });
-    } catch (e) { /* server unreachable */ }
-    if (res && res.ok) {
-      const data = await res.json();
+    } catch (e) {
+      throw new Error('We could not reach the booking server. ' + NOT_BOOKED);
+    }
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.ok === true && data.booking && typeof data.booking.id === 'string' && Array.isArray(data.booking.tests)) {
       return bookingDone(data.booking);
     }
-    if (res && (res.status === 400 || res.status === 429)) {   // invalid details, or too many bookings from this connection
-      const data = await res.json().catch(() => ({}));
+    if (res.status === 400 || res.status === 429) {   // invalid details, or too many bookings from this connection
       throw new Error(data.message || 'Some booking details are missing or invalid.');
     }
-    // 404 / 405 / 501 mean a plain static server (no booking API): fall through to a local save
-    if (res && ![404, 405, 501].includes(res.status)) throw new Error('Something went wrong. Please try again.');
-    const b = bookingBody();
-    const d = new Date();
-    const id = 'HL-' + b.day.replace(/-/g, '').slice(2) + '-' + Math.random().toString(16).slice(2, 8).toUpperCase();
-    bookingDone({
-      id, status: 'confirmed', local: true, total: total(),
-      tests: state.sel.map(i => ({ name: TESTS[i].name, price: TESTS[i].price })),
-      patient: { name: b.patient.name, email: b.patient.email }, mode: b.mode, day: b.day, slot: b.slot, emailed: []
-    });
+    // 404 / 405 / 501 without our JSON: this address has no booking service at all (for example a plain
+    // static preview such as Live Server). Developers: run `npm run dev:node` and open localhost:8787.
+    if ([404, 405, 501].includes(res.status) && !data.error) {
+      throw new Error('Online booking is not available on this page address. ' + NOT_BOOKED);
+    }
+    throw new Error('Something went wrong with the booking server. ' + NOT_BOOKED);
   }
 
   /* ---------- WhatsApp copy for the lab ----------
@@ -1549,12 +1548,10 @@ body {
     all.unshift(booking);
     saveBookings(all);
 
-    const mailed = bk.local
-      ? ' <i>(Saved in this browser only: the booking server is not running.)</i>'
-      : bk.emailed && bk.emailed.includes('customer') && bk.patient.email
+    const mailed = bk.emailed && bk.emailed.includes('customer') && bk.patient.email
         ? ` Your appointment confirmation has been emailed to <b>${esc(bk.patient.email)}</b>.`
         : ' Please note your booking ID and send the details below on WhatsApp.';
-    const payTxt = booking.status === 'paid' ? `Paid ${inr(booking.total)}.` : `Total ${inr(booking.total)}, payable at collection.`;
+    const payTxt = booking.status === 'paid' ? `Paid ${inr(booking.total)}.` : `Total ${inr(booking.total)}, to be paid ${booking.mode === 'home' ? 'at sample collection' : 'at the lab'}. Nothing has been charged online.`;
     $('#doneId').textContent = 'Booking ID  ' + bk.id;
     $('#doneTxt').innerHTML = `${booking.tests.length} test${booking.tests.length === 1 ? '' : 's'} for <b>${esc(booking.patient.name)}</b>, ${booking.mode === 'home' ? 'collected at home' : 'at the lab'} on <b>${fmtDay(booking.day)}</b> at <b>${slotLabel(booking.slot)}</b>. ${payTxt}${mailed}`;
 
@@ -1610,7 +1607,7 @@ body {
         <div class="br">
           <b>${inr(b.total)}</b>
           <span class="status ${/Upcoming/.test(status) ? '' : 'x'}">${status}</span>
-          ${/Upcoming/.test(status) ? `${slotAt(b.day, b.slot) > Date.now() ? `<button type="button" class="cx-btn" data-cancel="${esc(b.id)}" aria-label="Cancel booking ${esc(b.id)}">Cancel booking</button>` : ''}<span class="cx-note">To reschedule, reply to your confirmation email or WhatsApp us.</span>` : ''}
+          ${/Upcoming/.test(status) ? `${slotAt(b.day, b.slot) > Date.now() ? `<button type="button" class="cx-btn" data-cancel="${esc(b.id)}" aria-label="Cancel booking ${esc(b.id)}">Cancel booking</button>` : ''}<span class="cx-note">To reschedule, WhatsApp or call us on +91 72497 03817.</span>` : ''}
           ${b.status === 'cancelled' && b.cancel ? `<span class="cx-why">Reason: ${esc(b.cancel.reason)}${b.cancel.note ? ` — ${esc(b.cancel.note)}` : ''}</span>${slotUpcoming(b.day, b.slot) ? `<a class="wa-mini" href="${esc(waCancelLink(b))}" target="_blank" rel="noopener">Send cancellation on WhatsApp</a>` : ''}` : ''}
         </div>
       </article>`;
@@ -1722,19 +1719,16 @@ body {
       data = await res.json().catch(() => ({}));
     } catch (err) { /* offline */ }
 
-    // No booking server here (plain static hosting, or an older server without cancelling):
-    // the booking can only be cancelled in this browser, and WhatsApp tells the lab.
-    const noServer = res && [404, 405, 501].includes(res.status) && (!data.error || data.error === 'not_found');
+    // The booking is shown as cancelled only when the booking server confirms it cancelled it.
     let fail = '';
-    if (!res) fail = 'Could not reach the booking server. Please check your connection and try again.';
-    else if (noServer && b.patient && b.patient.phone && b.patient.phone !== phone) fail = 'This mobile number does not match the booking. Please enter the number you booked with.';
-    else if (!res.ok && !noServer) fail = data.message || 'Something went wrong. Please try again.';
+    if (!res) fail = 'Could not reach the booking server, so your booking has NOT been cancelled. Please check your connection and try again, or WhatsApp or call us on +91 72497 03817.';
+    else if (!res.ok || data.ok !== true) fail = (res.status < 500 && data.message) || 'Something went wrong, so your booking has NOT been cancelled. Please try again, or WhatsApp or call us on +91 72497 03817.';
     if (fail) { closeWaTab(); cxSetBusy(false); cxError(fail); return; }
 
     const all = loadBookings();
     const x = all.find(y => y.id === b.id);
     x.status = 'cancelled';
-    x.cancel = { reason, note, at: new Date().toISOString(), local: noServer };
+    x.cancel = { reason, note, at: (data.booking && data.booking.cancelled && data.booking.cancelled.at) || new Date().toISOString() };
     x.patient = { ...x.patient, phone: x.patient.phone || phone };
     saveBookings(all);
 
@@ -1749,9 +1743,7 @@ body {
 
     const emailed = data.emailed || [];
     const email = (data.booking && data.booking.patient && data.booking.patient.email) || x.patient.email || '';
-    const mailTxt = noServer
-      ? ' <i>(Saved in this browser only: the booking server is not running. Please send the WhatsApp message so the lab knows.)</i>'
-      : data.already
+    const mailTxt = data.already
         ? ' It had already been cancelled.'
         : emailed.includes('customer') && email
           ? ` A cancellation email has been sent to <b>${esc(email)}</b>${emailed.includes('team') ? ' and to the lab' : ''}.`

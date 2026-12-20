@@ -1,0 +1,4 @@
+{
+  "//": "Marks src/ as ES modules (the Worker), while server/server.js stays CommonJS.",
+  "type": "module"
+}
